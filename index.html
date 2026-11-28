@@ -132,6 +132,21 @@ header {
 .peg-knob { position: absolute; top: 50%; width: 10px; height: 22px; background: var(--fg); transform: translate(-50%, -50%); left: 50%; transition: left 0.6s ease; box-shadow: 0 0 10px var(--magenta); }
 .peg-scale { display: flex; justify-content: space-between; font: 400 10px var(--font-data); color: var(--muted); margin-top: 3px; }
 .skel { color: var(--muted); }
+.gc-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.seg { display: inline-flex; border: 1px solid var(--panel-edge); border-radius: 2px; }
+.seg button { background: transparent; color: var(--muted); border: 0; padding: 6px 14px; font: 600 11px var(--font-display); letter-spacing: 0.16em; text-transform: uppercase; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: rgba(0, 229, 255, 0.14); color: var(--cyan); box-shadow: inset 0 0 12px rgba(0, 229, 255, 0.25); }
+.gc-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.gc-stats .v { font-size: 20px; }
+.gc-chart { margin-top: 16px; }
+.gc-chart svg { width: 100%; height: 300px; display: block; }
+.gc-axis { position: relative; height: 16px; font: 400 10px var(--font-data); color: var(--muted); }
+.gc-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+@media (max-width: 720px) { .gc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gc-chart svg { height: 220px; } }
+.halving { margin-top: 16px; border-top: 1px dashed var(--panel-edge); padding-top: 14px; }
+.hv-track { position: relative; height: 8px; margin-top: 12px; border-radius: 4px; background: rgba(125,139,163,0.2); overflow: hidden; }
+.hv-fill { height: 100%; width: 0; background: linear-gradient(90deg, #ffb02e, var(--magenta)); box-shadow: 0 0 12px rgba(255,176,46,0.6); transition: width 1s ease; }
+.hv-scale { display: flex; justify-content: space-between; gap: 8px; font: 400 10px var(--font-data); color: var(--muted); margin-top: 4px; }
 
 footer { font: 400 12px/1.6 var(--font-body); color: var(--muted); border-top: 1px solid var(--panel-edge); padding-top: 14px; }
 footer a { color: var(--cyan); }
@@ -228,11 +243,35 @@ footer a { color: var(--cyan); }
     </div>
   </section>
 
+  <section class="panel gc">
+    <div class="gc-head">
+      <p class="label" style="margin:0">BTC · Gaussian Channel</p>
+      <div class="seg" role="group" aria-label="Tempo gráfico do Gaussian Channel">
+        <button type="button" id="gc-1d" aria-pressed="true">Diário</button>
+        <button type="button" id="gc-1w" aria-pressed="false">Semanal</button>
+      </div>
+    </div>
+    <div class="gc-stats">
+      <div class="metric"><div class="k">Banda superior</div><div class="v num" id="gc-hi">--</div></div>
+      <div class="metric"><div class="k">Linha central</div><div class="v num" id="gc-mid">--</div></div>
+      <div class="metric"><div class="k">Banda inferior</div><div class="v num" id="gc-lo">--</div></div>
+      <div class="metric"><div class="k">Sinal</div><div><span class="pill flat" id="gc-pos">--</span> <span class="pill flat" id="gc-trend">--</span></div></div>
+    </div>
+    <div class="gc-chart"><svg id="gc-svg" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-label="Gráfico do Gaussian Channel do BTC"></svg>
+      <div class="gc-axis num" id="gc-axis"></div></div>
+    <div class="legend" style="margin-top:8px">
+      <span><i style="background:#ffb02e"></i>Preço do BTC</span>
+      <span><i style="background:var(--up)"></i>Canal em alta</span>
+      <span><i style="background:var(--down)"></i>Canal em baixa</span>
+    </div>
+    <p class="note" id="gc-note">Filtro gaussiano de 4 polos, período 144, multiplicador 1,414 sobre o true range (configuração padrão do indicador). Canal verde: linha central subindo; vermelho: descendo.</p>
+  </section>
+
   <section class="assets" id="assets"></section>
 
   <footer>
     Preços ao vivo e velas diárias: API pública da Binance (BTC, ETH e SOL contra USDT; USDC contra o real, par USDC/BRL). RSI de 14 períodos (Wilder) e EMA de 200 períodos calculados no gráfico diário,
-    usando a vela de hoje com o preço ao vivo. STH Realized Price: <a href="https://bitcoin-data.com" target="_blank" rel="noopener">bitcoin-data.com</a> (plano gratuito, com atraso).
+    usando a vela de hoje com o preço ao vivo. Altura de blocos: mempool.space; a data do próximo halving é estimada pelo tempo médio dos blocos desde o último halving. STH Realized Price: <a href="https://bitcoin-data.com" target="_blank" rel="noopener">bitcoin-data.com</a> (plano gratuito, com atraso).
     Painel apenas informativo, não é recomendação de investimento.
   </footer>
 </div>
@@ -255,7 +294,7 @@ footer a { color: var(--cyan); }
   const SPARK_DAYS = 120;
 
   const state = {};
-  ASSETS.forEach(a => state[a.sym] = { closes: [], times: [], live: null, open24: null, high24: null, low24: null });
+  ASSETS.forEach(a => state[a.sym] = { closes: [], highs: [], lows: [], times: [], live: null, open24: null, high24: null, low24: null });
   let sth = null;
 
   const $ = id => document.getElementById(id);
@@ -344,7 +383,17 @@ footer a { color: var(--cyan); }
             <div class="note" style="margin-top:2px" id="${a.sym}-ema-dist">Distância do preço: --</div>
             <span class="pill flat" id="${a.sym}-ema-pill">--</span>
           </div>
-        </div>`}`;
+        </div>`}
+        ${a.sym === "BTC" ? `
+        <div class="halving">
+          <p class="label" style="margin:0 0 8px">Ciclo do halving</p>
+          <div class="ind" style="margin-top:0;border:0;padding-top:0">
+            <div><div class="v" id="hv-since">--</div><div class="note" style="margin-top:2px">dias desde o último halving (20/04/2024, bloco 840.000)</div></div>
+            <div><div class="v" id="hv-until">--</div><div class="note" style="margin-top:2px" id="hv-next">dias para o próximo (bloco 1.050.000)</div></div>
+          </div>
+          <div class="hv-track"><div class="hv-fill" id="hv-fill"></div></div>
+          <div class="hv-scale num"><span>840.000</span><span id="hv-height">bloco atual --</span><span>1.050.000</span></div>
+        </div>` : ""}`;
       root.appendChild(el);
     });
   }
@@ -404,7 +453,101 @@ footer a { color: var(--cyan); }
       setPill($(sym + "-ema-pill"), dist >= 0 ? "Acima da EMA 200" : "Abaixo da EMA 200", dist >= 0 ? "up" : "down");
     }
     drawSpark(a, closes);
-    if (sym === "BTC") renderSth();
+    if (sym === "BTC") { renderSth(); gcLive(); }
+  }
+
+  /* ---------- Gaussian Channel (4 polos, período 144, mult 1,414) ---------- */
+  const GC = { poles: 4, period: 144, mult: 1.414 };
+  const gcState = { tf: "1d", weekly: null, lastDraw: 0 };
+  function gaussFilter(src, poles, period) {
+    const beta = (1 - Math.cos(2 * Math.PI / period)) / (Math.pow(1.414, 2 / poles) - 1);
+    const a = -beta + Math.sqrt(beta * beta + 2 * beta), x = 1 - a;
+    const binom = (n, k) => { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; };
+    const out = new Array(src.length);
+    for (let t = 0; t < src.length; t++) {
+      let f = Math.pow(a, poles) * src[t];
+      for (let k = 1; k <= poles; k++) {
+        const prev = t - k >= 0 ? out[t - k] : src[0];
+        f += (k % 2 ? 1 : -1) * binom(poles, k) * Math.pow(x, k) * prev;
+      }
+      out[t] = f;
+    }
+    return out;
+  }
+  function gaussianChannel(highs, lows, closes) {
+    const src = closes.map((c, i) => (highs[i] + lows[i] + c) / 3);
+    const tr = closes.map((c, i) => i === 0 ? highs[0] - lows[0] :
+      Math.max(highs[i] - lows[i], Math.abs(highs[i] - closes[i - 1]), Math.abs(lows[i] - closes[i - 1])));
+    const mid = gaussFilter(src, GC.poles, GC.period);
+    const ftr = gaussFilter(tr, GC.poles, GC.period);
+    return { mid, hi: mid.map((m, i) => m + ftr[i] * GC.mult), lo: mid.map((m, i) => m - ftr[i] * GC.mult) };
+  }
+  window.__indicators.gaussianChannel = gaussianChannel;
+  function gcSeries() {
+    const src = gcState.tf === "1w" ? gcState.weekly : state.BTC;
+    if (!src || src.closes.length < 50) return null;
+    const closes = src.closes.slice(), highs = src.highs.slice(), lows = src.lows.slice();
+    const live = state.BTC.live;
+    if (live != null) {
+      const n = closes.length - 1;
+      closes[n] = live; highs[n] = Math.max(highs[n], live); lows[n] = Math.min(lows[n], live);
+    }
+    return { closes, times: src.times, ...gaussianChannel(highs, lows, closes) };
+  }
+  function gcLive() { if (Date.now() - gcState.lastDraw > 30000) drawGC(); }
+  function drawGC() {
+    const d = gcSeries(); if (!d) return;
+    gcState.lastDraw = Date.now();
+    const show = gcState.tf === "1w" ? Math.min(260, d.closes.length) : Math.min(365, d.closes.length);
+    const start = d.closes.length - show;
+    const sl = arr => arr.slice(start);
+    const c = sl(d.closes), mid = sl(d.mid), hi = sl(d.hi), lo = sl(d.lo), times = sl(d.times);
+    const n = c.length, W = 1000, H = 300;
+    let mn = Math.min(...lo, ...c), mx = Math.max(...hi, ...c);
+    const pad = (mx - mn) * 0.06; mn -= pad; mx += pad;
+    const X = i => (i / (n - 1)) * W, Y = v => H - ((v - mn) / (mx - mn)) * H;
+    const pts = arr => arr.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
+    let html = "";
+    for (let g = 1; g < 5; g++) html += `<line x1="0" x2="${W}" y1="${(H / 5) * g}" y2="${(H / 5) * g}" stroke="rgba(0,229,255,0.07)" stroke-width="1"/>`;
+    // Bands coloured per segment by slope of the middle line
+    for (let i = 1; i < n; i++) {
+      const up = mid[i] >= mid[i - 1];
+      const col = up ? "43,255,168" : "255,77,109";
+      html += `<polygon points="${X(i - 1)},${Y(hi[i - 1])} ${X(i)},${Y(hi[i])} ${X(i)},${Y(lo[i])} ${X(i - 1)},${Y(lo[i - 1])}" fill="rgba(${col},0.13)" stroke="rgba(${col},0.13)" stroke-width="0.5"/>`;
+      html += `<line x1="${X(i - 1)}" y1="${Y(mid[i - 1])}" x2="${X(i)}" y2="${Y(mid[i])}" stroke="rgb(${col})" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+    }
+    html += `<polyline points="${pts(hi).join(" ")}" fill="none" stroke="rgba(219,231,245,0.35)" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+    html += `<polyline points="${pts(lo).join(" ")}" fill="none" stroke="rgba(219,231,245,0.35)" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+    html += `<polyline points="${pts(c).join(" ")}" fill="none" stroke="#ffb02e" stroke-width="1.8" vector-effect="non-scaling-stroke"/>`;
+    $("gc-svg").innerHTML = html;
+    // Axis: 5 date labels
+    const ax = $("gc-axis"); ax.innerHTML = "";
+    for (let k = 0; k <= 4; k++) {
+      const i = Math.round((n - 1) * k / 4), sp = document.createElement("span");
+      sp.style.left = (k === 0 ? 3 : k === 4 ? 97 : k * 25) + "%";
+      sp.textContent = new Date(times[i]).toLocaleDateString("pt-BR", { month: "short", year: "2-digit" });
+      ax.appendChild(sp);
+    }
+    const L = n - 1, p = c[L];
+    $("gc-hi").textContent = usd(hi[L], 0); $("gc-mid").textContent = usd(mid[L], 0); $("gc-lo").textContent = usd(lo[L], 0);
+    if (p > hi[L]) setPill($("gc-pos"), "Acima do canal", "up");
+    else if (p < lo[L]) setPill($("gc-pos"), "Abaixo do canal", "down");
+    else setPill($("gc-pos"), p >= mid[L] ? "Metade de cima" : "Metade de baixo", "flat");
+    const up = mid[L] >= mid[L - 1];
+    setPill($("gc-trend"), up ? "Canal em alta" : "Canal em baixa", up ? "up" : "down");
+  }
+  async function loadWeekly() {
+    try {
+      const k = await getJSON(`${REST}/klines?symbol=BTCUSDT&interval=1w&limit=1000`);
+      gcState.weekly = { closes: k.map(r => +r[4]), highs: k.map(r => +r[2]), lows: k.map(r => +r[3]), times: k.map(r => r[0]) };
+      if (gcState.tf === "1w") drawGC();
+    } catch (e) { console.error(e); }
+  }
+  function setTf(tf) {
+    gcState.tf = tf;
+    $("gc-1d").setAttribute("aria-pressed", tf === "1d"); $("gc-1w").setAttribute("aria-pressed", tf === "1w");
+    store.set("gcTf", tf);
+    drawGC();
   }
 
   function drawSpark(a, closes) {
@@ -444,10 +587,13 @@ footer a { color: var(--cyan); }
         const k = await getJSON(`${REST}/klines?symbol=${a.pair}&interval=1d&limit=1000`);
         state[a.sym].closes = k.map(r => parseFloat(r[4]));
         state[a.sym].times = k.map(r => r[0]);
+        state[a.sym].highs = k.map(r => parseFloat(r[2]));
+        state[a.sym].lows = k.map(r => parseFloat(r[3]));
         render(a.sym, null);
       } catch (e) { console.error(e); }
     }));
     $("kl-time").textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    drawGC();
   }
   async function loadTickers() {
     try {
@@ -523,6 +669,36 @@ footer a { color: var(--cyan); }
     }
     renderSth();
   }
+  /* ---------- Halving ---------- */
+  const HALVING_PREV_BLOCK = 840000, HALVING_NEXT_BLOCK = 1050000;
+  const HALVING_PREV_TIME = Date.UTC(2024, 3, 20, 0, 9, 27);
+  const DAY = 86400000;
+  let tipHeight = null;
+  async function loadHeight() {
+    for (const u of ["https://mempool.space/api/blocks/tip/height", "https://blockchain.info/q/getblockcount?cors=true"]) {
+      try {
+        const r = await fetch(u, { cache: "no-store" });
+        const h = parseInt(await r.text(), 10);
+        if (r.ok && h > HALVING_PREV_BLOCK) { tipHeight = h; break; }
+      } catch (e) { console.error(e); }
+    }
+    renderHalving();
+  }
+  function renderHalving() {
+    const now = Date.now();
+    $("hv-since").textContent = Math.floor((now - HALVING_PREV_TIME) / DAY).toLocaleString("pt-BR");
+    if (tipHeight == null) { $("hv-until").textContent = "--"; return; }
+    const mined = tipHeight - HALVING_PREV_BLOCK;
+    const left = HALVING_NEXT_BLOCK - tipHeight;
+    // Average block time measured since the last halving
+    const msPerBlock = (now - HALVING_PREV_TIME) / mined;
+    const eta = now + left * msPerBlock;
+    $("hv-until").textContent = "≈ " + Math.ceil(left * msPerBlock / DAY).toLocaleString("pt-BR");
+    $("hv-next").textContent = `dias para o próximo (bloco 1.050.000), previsto para ${new Date(eta).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}`;
+    $("hv-fill").style.width = (mined / (HALVING_NEXT_BLOCK - HALVING_PREV_BLOCK) * 100).toFixed(2) + "%";
+    $("hv-height").textContent = "bloco atual " + tipHeight.toLocaleString("pt-BR") + " · faltam " + left.toLocaleString("pt-BR");
+  }
+
   function renderSth() {
     const btc = state.BTC.live ?? state.BTC.closes[state.BTC.closes.length - 1];
     $("sth-btc").textContent = usd(btc, 0);
@@ -549,8 +725,13 @@ footer a { color: var(--cyan); }
   tick(); setInterval(tick, 1000);
   loadKlines().then(loadTickers);
   connectWS();
-  loadFng(); loadSth();
+  loadFng(); loadSth(); loadHeight();
+  setInterval(loadHeight, 10 * 60 * 1000);
   setInterval(loadKlines, KLINE_REFRESH_MS);
+  $("gc-1d").addEventListener("click", () => setTf("1d"));
+  $("gc-1w").addEventListener("click", () => setTf("1w"));
+  if (store.get("gcTf") === "1w") setTf("1w");
+  loadWeekly(); setInterval(loadWeekly, KLINE_REFRESH_MS);
   setInterval(loadFng, FNG_REFRESH_MS);
   setInterval(loadSth, STH_CACHE_MS);
 })();
